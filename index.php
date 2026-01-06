@@ -13,18 +13,44 @@ $extras = [
     'pan'      => 0.40
 ];
 
+// ================= POSTRES DISPONIBLES =================
+$postres = [
+    'keikitos' => ['nombre' => 'Keikitos', 'precio' => 1.95],
+    'flan' => ['nombre' => 'Flan', 'precio' => 2.25],
+    'encanelado' => ['nombre' => 'Encanelado', 'precio' => 2.25],
+    'pastel_chocolate' => ['nombre' => 'Pastel de Chocolate', 'precio' => 4.00],
+    'cheesecake_fresa' => ['nombre' => 'Cheesecake de Fresa', 'precio' => 4.25],
+    'tres_leches' => ['nombre' => '3 Leches Familiar', 'precio' => 6.40]
+];
+
 // ================= LÓGICA DE CÁLCULO =================
 $resultado = null;
 $personas = 0;
 $piezasPorPersona = 2; // Valor por defecto
 $incluirPan = true;
 $incluirEnsalada = true;
+$postresSeleccionados = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $personas = intval($_POST['personas']);
     $piezasPorPersona = intval($_POST['piezas_por_persona']);
     $incluirPan = ($_POST['pan'] ?? 'no') === 'si';
     $incluirEnsalada = ($_POST['ensalada'] ?? 'si') === 'si';
+    
+    // Procesar postres seleccionados
+    if (isset($_POST['postres']) && is_array($_POST['postres'])) {
+        foreach ($_POST['postres'] as $postreKey => $cantidad) {
+            $cantidad = intval($cantidad);
+            if ($cantidad > 0 && isset($postres[$postreKey])) {
+                $postresSeleccionados[$postreKey] = [
+                    'nombre' => $postres[$postreKey]['nombre'],
+                    'precio_unitario' => $postres[$postreKey]['precio'],
+                    'cantidad' => $cantidad,
+                    'subtotal' => $postres[$postreKey]['precio'] * $cantidad
+                ];
+            }
+        }
+    }
     
     // Validaciones
     if ($piezasPorPersona < 1) $piezasPorPersona = 1;
@@ -63,14 +89,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $resultado['tipo'] = 'sin_ensalada';
         }
         
-        // Instrucciones
+        // Agregar postres al costo total
+        $costoPostres = 0;
+        foreach ($postresSeleccionados as $postre) {
+            $costoPostres += $postre['subtotal'];
+        }
+        
         if ($resultado) {
+            $resultado['costo_total'] = $resultado['costo'] + $costoPostres;
+            $resultado['postres'] = $postresSeleccionados;
+            $resultado['costo_postres'] = $costoPostres;
+            
+            // Instrucciones
             $necesidades_inst = [
                 'papas' => $personas,
                 'ensaladas' => $resultado['tipo'] == 'con_ensalada' ? $personas : 0,
                 'panes' => $incluirPan ? $personas : 0
             ];
-            $instrucciones = calcularInstrucciones($resultado['combos'], $necesidades_inst, $resultado['extras'], $combos, $resultado['tipo'] == 'con_ensalada');
+            $instrucciones = calcularInstrucciones($resultado['combos'], $necesidades_inst, $resultado['extras'], $combos, $resultado['tipo'] == 'con_ensalada', $postresSeleccionados);
         }
     }
 }
@@ -178,7 +214,7 @@ function calcularMejorCombinacion($personas, $piezasPorPersona, $incluirPan, $in
 }
 
 // Función para generar instrucciones detalladas
-function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $combosData, $incluirEnsalada) {
+function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $combosData, $incluirEnsalada, $postresSeleccionados = []) {
     $inst = [
         'config_combos' => [],
         'resumen' => ''
@@ -231,13 +267,33 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
         $inst['resumen'] .= "3. Ensaladas familiares incluidas: {$ensFam} (equivale a {$ensFam} ensaladas pequeñas)\n";
     }
     
+    $extras_count = 0;
     if ($extras['papas'] > 0 || $extras['ensaladas'] > 0 || $extras['panes'] > 0) {
         $inst['resumen'] .= "4. Agregar extras comprados aparte:\n";
-        if ($extras['papas'] > 0) $inst['resumen'] .= "   - {$extras['papas']} papas\n";
-        if ($extras['ensaladas'] > 0) $inst['resumen'] .= "   - {$extras['ensaladas']} ensaladas pequeñas\n";
-        if ($extras['panes'] > 0) $inst['resumen'] .= "   - {$extras['panes']} panes\n";
-    } else {
+        if ($extras['papas'] > 0) {
+            $inst['resumen'] .= "   - {$extras['papas']} papas\n";
+            $extras_count++;
+        }
+        if ($extras['ensaladas'] > 0) {
+            $inst['resumen'] .= "   - {$extras['ensaladas']} ensaladas pequeñas\n";
+            $extras_count++;
+        }
+        if ($extras['panes'] > 0) {
+            $inst['resumen'] .= "   - {$extras['panes']} panes\n";
+            $extras_count++;
+        }
+    }
+    
+    if ($extras_count == 0) {
         $inst['resumen'] .= "4. No se necesitan extras adicionales.\n";
+    }
+    
+    // Agregar postres si hay
+    if (!empty($postresSeleccionados)) {
+        $inst['resumen'] .= "\n5. POSTRES SELECCIONADOS:\n";
+        foreach ($postresSeleccionados as $postre) {
+            $inst['resumen'] .= "   - {$postre['nombre']}: {$postre['cantidad']} unidad(es)\n";
+        }
     }
     
     return $inst;
@@ -293,6 +349,7 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
         }
         .card.ensalada-si { border-left-color: #4ECDC4; }
         .card.ensalada-no { border-left-color: #FF6B6B; }
+        .card.postres { border-left-color: #FF9800; }
         h2 { color: #2d3436; margin-bottom: 20px; font-size: 1.8em; }
         h3 { color: #636e72; margin: 15px 0 10px; font-size: 1.3em; }
         .form-group { margin-bottom: 20px; }
@@ -324,6 +381,43 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
             grid-template-columns: 1fr 1fr;
             gap: 15px;
         }
+        .postres-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 15px;
+            margin-top: 10px;
+        }
+        .postre-item {
+            background: white;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            padding: 15px;
+            transition: all 0.3s;
+        }
+        .postre-item:hover {
+            border-color: #4ECDC4;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.05);
+        }
+        .postre-nombre {
+            font-weight: 600;
+            margin-bottom: 5px;
+            color: #2d3436;
+        }
+        .postre-precio {
+            color: #FF6B6B;
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+        .postre-cantidad {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .postre-cantidad input {
+            width: 70px;
+            padding: 8px;
+            text-align: center;
+        }
         button {
             background: linear-gradient(90deg, #4ECDC4 0%, #44A08D 100%);
             color: white;
@@ -354,6 +448,12 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
             font-weight: 700;
             text-align: center;
             margin: 20px 0;
+        }
+        .costo-desglose {
+            background: #f8f9fa;
+            border-radius: 8px;
+            padding: 15px;
+            margin: 15px 0;
         }
         .opcion-seleccionada {
             background: #e8f5e9;
@@ -402,6 +502,15 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
             font-weight: 600;
             margin: 5px;
         }
+        .postre-badge {
+            display: inline-block;
+            background: #FF9800;
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: 600;
+            margin: 5px;
+        }
         .info-box {
             background: #e8f5e9;
             border-left: 5px solid #4CAF50;
@@ -416,9 +525,16 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
             margin: 15px 0;
             border-radius: 5px;
         }
+        .postres-info {
+            background: #e3f2fd;
+            border-left: 5px solid #2196F3;
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 5px;
+        }
         @media (max-width: 768px) {
             .content { flex-direction: column; }
-            .small-inputs { grid-template-columns: 1fr; }
+            .small-inputs, .postres-grid { grid-template-columns: 1fr; }
             h1 { font-size: 2em; }
         }
     </style>
@@ -426,8 +542,8 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
 <body>
     <div class="container">
         <header>
-            <h1>🍗 Calculadora de Combos Familiares</h1>
-            <p class="subtitle">Configura las piezas por persona y optimiza tu pedido</p>
+            <h1>🍗🍰 Calculadora de Combos Familiares</h1>
+            <p class="subtitle">Incluye postres opcionales en tu pedido</p>
         </header>
         
         <div class="content">
@@ -480,6 +596,29 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
                             </div>
                         </div>
                         
+                        <div class="card postres">
+                            <h3>🍰 Postres Opcionales</h3>
+                            <p style="color: #666; margin-bottom: 15px;">Selecciona la cantidad de cada postre (0 para no incluir)</p>
+                            
+                            <div class="postres-grid">
+                                <?php foreach ($postres as $key => $postre): ?>
+                                <div class="postre-item">
+                                    <div class="postre-nombre"><?= $postre['nombre'] ?></div>
+                                    <div class="postre-precio">$<?= number_format($postre['precio'], 2) ?></div>
+                                    <div class="postre-cantidad">
+                                        <label for="postre_<?= $key ?>">Cantidad:</label>
+                                        <input type="number" 
+                                               id="postre_<?= $key ?>" 
+                                               name="postres[<?= $key ?>]" 
+                                               min="0" 
+                                               max="20" 
+                                               value="<?= isset($postresSeleccionados[$key]) ? $postresSeleccionados[$key]['cantidad'] : 0 ?>">
+                                    </div>
+                                </div>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                        
                         <button type="submit">Calcular Mejor Combinación</button>
                     </form>
                 </div>
@@ -505,6 +644,13 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
                         <strong>Nota:</strong> Cada acompañamiento puede ser: papas, ensalada de repollo, puré de papa o ensalada fresca.
                         El Combo 12 incluye adicionalmente 1 ensalada familiar (equivale a 5 ensaladas pequeñas).
                     </div>
+                    
+                    <h3>Postres:</h3>
+                    <ul style="list-style: none; padding: 10px;">
+                        <?php foreach ($postres as $postre): ?>
+                        <li style="padding: 5px 0;">• <?= $postre['nombre'] ?>: $<?= number_format($postre['precio'], 2) ?></li>
+                        <?php endforeach; ?>
+                    </ul>
                     
                     <h3>Extras:</h3>
                     <ul style="list-style: none; padding: 10px;">
@@ -533,7 +679,28 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
                     </div>
                     
                     <div class="costo-total">
-                        $<?= number_format($resultado['costo'], 2) ?>
+                        $<?= number_format($resultado['costo_total'], 2) ?>
+                    </div>
+                    
+                    <!-- Desglose de costos -->
+                    <div class="costo-desglose">
+                        <h3>Desglose del costo:</h3>
+                        <table>
+                            <tr>
+                                <td><strong>Combos y extras:</strong></td>
+                                <td>$<?= number_format($resultado['costo'], 2) ?></td>
+                            </tr>
+                            <?php if ($resultado['costo_postres'] > 0): ?>
+                            <tr>
+                                <td><strong>Postres:</strong></td>
+                                <td>$<?= number_format($resultado['costo_postres'], 2) ?></td>
+                            </tr>
+                            <?php endif; ?>
+                            <tr style="border-top: 2px solid #ddd; font-weight: 600;">
+                                <td><strong>TOTAL:</strong></td>
+                                <td>$<?= number_format($resultado['costo_total'], 2) ?></td>
+                            </tr>
+                        </table>
                     </div>
                     
                     <h3>Combos a ordenar:</h3>
@@ -570,6 +737,20 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
                             <p>No se necesitan extras adicionales</p>
                         <?php endif; ?>
                     </div>
+                    
+                    <?php if (!empty($resultado['postres'])): ?>
+                    <div class="postres-info">
+                        <h3>Postres seleccionados:</h3>
+                        <div style="margin: 15px 0;">
+                            <?php foreach ($resultado['postres'] as $postre): ?>
+                                <span class="postre-badge">
+                                    <?= $postre['cantidad'] ?> × <?= $postre['nombre'] ?>
+                                </span>
+                            <?php endforeach; ?>
+                        </div>
+                        <p><strong>Total postres:</strong> $<?= number_format($resultado['costo_postres'], 2) ?></p>
+                    </div>
+                    <?php endif; ?>
                     
                     <h3>Totales incluidos:</h3>
                     <table>
@@ -613,6 +794,13 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
                             <td><?= $resultado['totales']['pichel'] ?></td>
                             <td>Aprox. <?= $resultado['totales']['pichel'] > 0 ? ceil($personas / $resultado['totales']['pichel']) : 0 ?> personas por pichel</td>
                         </tr>
+                        <?php if (!empty($resultado['postres'])): ?>
+                        <tr>
+                            <td>Postres</td>
+                            <td><?= array_sum(array_column($resultado['postres'], 'cantidad')) ?></td>
+                            <td>Opcionales - ver detalle arriba</td>
+                        </tr>
+                        <?php endif; ?>
                     </table>
                     
                     <?php if (isset($instrucciones)): ?>
@@ -658,15 +846,28 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
                             <li><strong>Piezas por persona:</strong> De 1 a 6 piezas (ajusta según el apetito)</li>
                             <li><strong>Ensalada:</strong> Elige si incluir o no ensalada</li>
                             <li><strong>Pan:</strong> Opcional para cada persona</li>
+                            <li><strong>Postres:</strong> Selecciona la cantidad de cada postre (opcional)</li>
                         </ul>
+                    </div>
+                    
+                    <div class="postres-info">
+                        <h3>🍰 Postres disponibles:</h3>
+                        <div class="postres-grid">
+                            <?php foreach ($postres as $postre): ?>
+                            <div class="postre-item">
+                                <div class="postre-nombre"><?= $postre['nombre'] ?></div>
+                                <div class="postre-precio">$<?= number_format($postre['precio'], 2) ?></div>
+                            </div>
+                            <?php endforeach; ?>
+                        </div>
                     </div>
                     
                     <div class="info-box">
                         <strong>💡 Ejemplos de uso:</strong><br>
-                        • <strong>Niños (1-2 piezas):</strong> Configura 1-2 piezas por niño<br>
-                        • <strong>Adultos (2-3 piezas):</strong> Configura 2-3 piezas por adulto<br>
-                        • <strong>Buen apetito (3-4 piezas):</strong> Para personas con más hambre<br>
-                        • <strong>Variedad:</strong> Mezcla diferentes cantidades por persona
+                        • <strong>Celebración:</strong> Añade postres para festejar<br>
+                        • <strong>Cumpleaños:</strong> Pastel de chocolate o 3 leches familiar<br>
+                        • <strong>Postre ligero:</strong> Keikitos individuales<br>
+                        • <strong>Variedad:</strong> Combina diferentes postres para todos los gustos
                     </div>
                 </div>
                 <?php endif; ?>
@@ -675,7 +876,7 @@ function calcularInstrucciones($combosSeleccionados, $necesidades, $extras, $com
         
         <footer style="text-align: center; padding: 20px; background: #f1f2f6; color: #636e72;">
             <p>Sistema de optimización de combos familiares | 
-                Configura piezas por persona (1-6) y elige si incluir ensalada</p>
+                Incluye postres opcionales: Keikitos, Flan, Encanelado, Pastel de Chocolate, Cheesecake de Fresa, 3 Leches Familiar</p>
         </footer>
     </div>
 </body>
